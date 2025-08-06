@@ -7,7 +7,7 @@ import utils
 from hftrim.TokenizerTrimmer import TokenizerTrimmer
 
 
-raw_data = utils.load_dataset_file('data/Phonexi-2014T/labels.train')
+raw_data = utils.load_dataset_file('data/bobsl/bobsl_train.pickle')
 
 data = []
 
@@ -17,7 +17,7 @@ for key,value in raw_data.items():
     data.append(sentence)
     # data.append(gloss.lower())
 
-tokenizer = MBartTokenizer.from_pretrained("facebook/mbart-large-cc25", src_lang="de_DE", tgt_lang="de_DE")
+tokenizer = MBartTokenizer.from_pretrained("facebook/mbart-large-cc25", src_lang="en_XX", tgt_lang="en_XX")
 
 model = MBartForConditionalGeneration.from_pretrained("facebook/mbart-large-cc25")
 configuration = model.config
@@ -45,7 +45,6 @@ mytran_model = MBartForConditionalGeneration._from_config(config=configuration)
 mytran_model.model.shared = new_model.model.shared
 
 mytran_model.save_pretrained('pretrain_models/mytran/')
-
 
 
 

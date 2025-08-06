@@ -9,3 +9,7 @@ core*
 wandb
 demo/
 backup
+data/
+data/bobsl
+pretrain_models/
+extra

@@ -179,37 +179,37 @@ def main(args, config):
 
     train_data = S2T_Dataset(path=config['data']['train_label_path'], tokenizer = tokenizer, config=config, args=args, phase='train')
     print(train_data)
-    train_sampler = torch.utils.data.distributed.DistributedSampler(train_data,shuffle=True)
+    # train_sampler = torch.utils.data.distributed.DistributedSampler(train_data,shuffle=True)
     train_dataloader = DataLoader(train_data,
                                  batch_size=args.batch_size, 
                                  num_workers=args.num_workers, 
                                  collate_fn=train_data.collate_fn,
-                                 sampler=train_sampler, 
+                                #  sampler=train_sampler, 
                                  pin_memory=args.pin_mem)
     
     
     dev_data = S2T_Dataset(path=config['data']['dev_label_path'], tokenizer = tokenizer, config=config, args=args, phase='val')
     print(dev_data)
-    dev_sampler = torch.utils.data.distributed.DistributedSampler(dev_data,shuffle=False)
+    # dev_sampler = torch.utils.data.distributed.DistributedSampler(dev_data,shuffle=False)
     dev_dataloader = DataLoader(dev_data,
                                  batch_size=args.batch_size,
                                  num_workers=args.num_workers, 
                                  collate_fn=dev_data.collate_fn,
-                                 sampler=dev_sampler, 
+                                #  sampler=dev_sampler, 
                                  pin_memory=args.pin_mem)
     
     test_data = S2T_Dataset(path=config['data']['test_label_path'], tokenizer = tokenizer, config=config, args=args, phase='test')
     print(test_data)
-    test_sampler = torch.utils.data.distributed.DistributedSampler(test_data,shuffle=False)
+    # test_sampler = torch.utils.data.distributed.DistributedSampler(test_data,shuffle=False)
     test_dataloader = DataLoader(test_data,
                                  batch_size=args.batch_size,
                                  num_workers=args.num_workers, 
                                  collate_fn=test_data.collate_fn,
-                                 sampler=test_sampler, 
+                                #  sampler=test_sampler, 
                                  pin_memory=args.pin_mem)
     
     print(f"Creating model:")
-    tokenizer = MBartTokenizer.from_pretrained(config['model']['tokenizer'], src_lang = 'de_DE', tgt_lang = 'de_DE')
+    tokenizer = MBartTokenizer.from_pretrained(config['model']['tokenizer'], src_lang = 'en_XX', tgt_lang = 'en_XX')
     model = gloss_free_model(config, args)
     model.to(device)
     print(model)
@@ -303,8 +303,8 @@ def main(args, config):
     max_accuracy = 0.0
     for epoch in range(args.start_epoch, args.epochs):
         
-        if args.distributed:
-            train_sampler.set_epoch(epoch)
+        # if args.distributed:
+        #     train_sampler.set_epoch(epoch)
         
         train_stats = train_one_epoch(args, model, criterion, train_dataloader, optimizer, device, epoch, config, loss_scaler, mixup_fn)
         lr_scheduler.step(epoch)
@@ -428,7 +428,7 @@ def evaluate(args, dev_dataloader, model, model_without_ddp, tokenizer, criterio
             metric_logger.update(loss=total_loss.item())
             
             output = model_without_ddp.generate(src_input, max_new_tokens=150, num_beams = 4,
-                        decoder_start_token_id=tokenizer.lang_code_to_id['de_DE']
+                        decoder_start_token_id=tokenizer.lang_code_to_id['en_XX']
                         )
 
             tgt_input['input_ids'] = tgt_input['input_ids'].to(device)

@@ -44,7 +44,7 @@ from sacrebleu.metrics import BLEU, CHRF, TER
 # *timm
 from timm.optim import create_optimizer
 from timm.scheduler import create_scheduler
-from timm.utils import NativeScaler
+from utils import NativeScaler
 from timm.loss import SoftTargetCrossEntropy
 from timm.optim import AdamW
 
@@ -62,9 +62,10 @@ from definition import *
 
 def get_args_parser():
     parser = argparse.ArgumentParser('Visual-Language-Pretraining (VLP) V2 scripts', add_help=False)
-    parser.add_argument('--batch-size', default=16, type=int)
+    parser.add_argument('--batch-size', default=4, type=int)
     parser.add_argument('--epochs', default=80, type=int)
-
+    parser.add_argument('--grad_accumulation_steps', default=4, type=int,
+                    help='Number of gradient accumulation steps before optimizer step')
 
     # distributed training parameters
     parser.add_argument('--world_size', default=1, type=int,
@@ -87,7 +88,7 @@ def get_args_parser():
                         help='Clip gradient norm (default: None, no clipping)')
     parser.add_argument('--momentum', type=float, default=0.9, metavar='M',
                         help='SGD momentum (default: 0.9)')
-    parser.add_argument('--weight-decay', type=float, default=0.0,
+    parser.add_argument('--weight-decay', type=float, default=0.01,
                         help='weight decay (default: 0.05)')
 
     # * Learning rate schedule parameters
@@ -114,7 +115,7 @@ def get_args_parser():
                         help='epochs to cooldown LR at min_lr, after cyclic schedule ends')
     parser.add_argument('--patience-epochs', type=int, default=10, metavar='N',
                         help='patience epochs for Plateau LR scheduler (default: 10')
-    parser.add_argument('--decay-rate', '--dr', type=float, default=0.1, metavar='RATE',
+    parser.add_argument('--decay-rate', '--dr', type=float, default=0.0, metavar='RATE',
                         help='LR decay rate (default: 0.1)')
     
      # * Baise params
@@ -155,7 +156,6 @@ def get_args_parser():
     parser.add_argument('--noise-rate', default=0.15, type=float)
     parser.add_argument('--noise-type', default='omit_last', type=str, choices=['omit', 'omit_last'])
     parser.add_argument('--random-shuffle', default=False, type=bool)
-
     parser.add_argument('--loss-lambda', type=float, default=1.0, metavar='RATE',
                         help='lambda param')
 
@@ -179,34 +179,34 @@ def main(args, config):
 
     train_data = S2T_Dataset(path=config['data']['train_label_path'], tokenizer = tokenizer, config=config, args=args, phase='train', training_refurbish=True)
     print(train_data)
-    train_sampler = torch.utils.data.distributed.DistributedSampler(train_data,shuffle=True)
+    # train_sampler = torch.utils.data.distributed.DistributedSampler(train_data,shuffle=True)
     train_dataloader = DataLoader(train_data,
                                  batch_size=args.batch_size, 
                                  num_workers=args.num_workers, 
                                  collate_fn=train_data.collate_fn,
-                                 sampler=train_sampler, 
+                                #  sampler=train_sampler, 
                                  pin_memory=args.pin_mem,
                                  drop_last=True)
     
     
     dev_data = S2T_Dataset(path=config['data']['dev_label_path'], tokenizer = tokenizer, config=config, args=args, phase='val', training_refurbish=True)
     print(dev_data)
-    dev_sampler = torch.utils.data.distributed.DistributedSampler(dev_data,shuffle=False)
+    # dev_sampler = torch.utils.data.distributed.DistributedSampler(dev_data,shuffle=False)
     dev_dataloader = DataLoader(dev_data,
                                  batch_size=args.batch_size,
                                  num_workers=args.num_workers, 
                                  collate_fn=dev_data.collate_fn,
-                                 sampler=dev_sampler, 
+                                #  sampler=dev_sampler, 
                                  pin_memory=args.pin_mem)
 
     test_data = S2T_Dataset(path=config['data']['test_label_path'], tokenizer = tokenizer, config=config, args=args, phase='test', training_refurbish=True)
     print(test_data)
-    test_sampler = torch.utils.data.distributed.DistributedSampler(test_data,shuffle=False)
+    # test_sampler = torch.utils.data.distributed.DistributedSampler(test_data,shuffle=False)
     test_dataloader = DataLoader(test_data,
                                  batch_size=args.batch_size,
                                  num_workers=args.num_workers, 
                                  collate_fn=test_data.collate_fn,
-                                 sampler=test_sampler, 
+                                #  sampler=test_sampler, 
                                  pin_memory=args.pin_mem)
 
     print(f"Creating model:")
@@ -236,8 +236,8 @@ def main(args, config):
 
     if args.distributed:
         text_decoder = torch.nn.parallel.DistributedDataParallel(text_decoder, device_ids=[args.gpu], find_unused_parameters=False)
-    optimizer_td = AdamW(text_decoder.module.parameters(), lr=1e-3, weight_decay=0, betas=(0.9, 0.98))
-
+    optimizer_td = AdamW(text_decoder.parameters(), lr=1e-3, weight_decay=0.01, betas=(0.9, 0.98))
+# text_decoder.module.parameters()
     lr_scheduler_td = scheduler.CosineAnnealingLR(
                 optimizer=optimizer_td,
                 eta_min=1e-8,
@@ -327,7 +327,7 @@ def main(args, config):
         # Last epoch
     test_on_last_epoch = True
     if test_on_last_epoch and args.output_dir:
-        torch.distributed.barrier()
+        # torch.distributed.barrier()
         checkpoint = torch.load(args.output_dir+'/best_checkpoint.pth', map_location='cpu')
         model_without_ddp.load_state_dict(checkpoint['model'], strict=True)
 
@@ -354,24 +354,37 @@ def train_one_epoch(args, model: torch.nn.Module, criterion: nn.CrossEntropyLoss
     loss_img = criterion
     loss_txt = criterion
     loss_fct = torch.nn.CrossEntropyLoss(ignore_index=PAD_IDX,label_smoothing=0.2)
-
+    
+    grad_accum_steps = args.grad_accumulation_steps
+    optimizer.zero_grad(set_to_none=True)  # More efficient zero_grad
+    TD_train_dict['optimizer'].zero_grad(set_to_none=True)
+    td_step = 0 
+    
     for step, (src_input, tgt_input, masked_tgt_input) in enumerate(metric_logger.log_every(data_loader, print_freq, header)):
-
-        optimizer.zero_grad()
         with torch.cuda.amp.autocast():
             logits_per_image, logits_per_text, ground_truth = model(src_input, tgt_input)
             loss_imgs = loss_img(logits_per_image,ground_truth)
             loss_texts = loss_txt(logits_per_text,ground_truth)
-            total_loss = (loss_imgs + loss_texts)/2.
-        loss_scaler(total_loss, optimizer)
-
+            total_loss = (loss_imgs + loss_texts) / grad_accum_steps 
+             # Accumulate main loss
+        loss_scaler._scaler.scale(total_loss).backward()
+            
+        if ((step + 1) % grad_accum_steps == 0) or (step + 1 == len(data_loader)):
+            loss_scaler(optimizer, clip_grad=args.clip_grad, parameters=model.parameters())
+            optimizer.zero_grad(set_to_none=True)
+            
         # update the text decoder parames
         if step % 5 == 0:
-            TD_train_dict['optimizer'].zero_grad()
             with torch.cuda.amp.autocast():
-                lm_logits = TD_train_dict['text_decoder'](tgt_input, masked_tgt_input, model.module.model_txt)
+                lm_logits = TD_train_dict['text_decoder'](tgt_input, masked_tgt_input, model.model_txt)
                 masked_lm_loss = loss_fct(lm_logits.view(-1, lm_logits.shape[-1]), tgt_input['input_ids'].cuda().view(-1)) * args.loss_lambda
-            loss_scaler(masked_lm_loss, TD_train_dict['optimizer'])
+                masked_lm_loss = masked_lm_loss / grad_accum_steps
+            loss_scaler._scaler.scale(masked_lm_loss).backward()
+            td_step += 1
+                
+            if (td_step + 1) % grad_accum_steps == 0:
+                loss_scaler(TD_train_dict['optimizer'], clip_grad=args.clip_grad, parameters=TD_train_dict['text_decoder'].parameters())
+                TD_train_dict['optimizer'].zero_grad(set_to_none=True)
 
         loss_value = total_loss.item()
         if not math.isfinite(loss_value):
@@ -480,3 +493,5 @@ if __name__ == '__main__':
     if args.output_dir:
         Path(args.output_dir).mkdir(parents=True, exist_ok=True)
     main(args, config)
+    
+

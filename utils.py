@@ -132,6 +132,8 @@ class MetricLogger(object):
                 "{}: {}".format(name, str(meter))
             )
         return self.delimiter.join(loss_str)
+    
+
 
     def synchronize_between_processes(self):
         for meter in self.meters.values():
@@ -222,22 +224,18 @@ def is_dist_avail_and_initialized():
         return False
     return True
 
-
 def get_world_size():
     if not is_dist_avail_and_initialized():
         return 1
     return dist.get_world_size()
-
 
 def get_rank():
     if not is_dist_avail_and_initialized():
         return 0
     return dist.get_rank()
 
-
 def is_main_process():
     return get_rank() == 0
-
 
 def save_on_master(*args, **kwargs):
     if is_main_process():
@@ -295,7 +293,8 @@ def cosine_scheduler_func(base_value, final_value, iters, epochs):
     return schedule(iters)
 
 def load_dataset_file(filename):
-    with gzip.open(filename, "rb") as f:
+    # with gzip.open(filename, "rb") as f:
+    with open(filename, "rb") as f:
         loaded_object = pickle.load(f)
         return loaded_object
 
@@ -435,7 +434,8 @@ def ctc_decode(gloss_probabilities,sgn_lengths):
         )
     return decoded_gloss_sequences
 
-def data_augmentation(resize=(320, 240), crop_size=224, is_train=True):
+# def data_augmentation(resize=(320, 240), crop_size=224, is_train=True):
+def data_augmentation(resize=(256, 256), crop_size=224, is_train=True):
     if is_train:
         left, top = np.random.randint(0, resize[0] - crop_size), np.random.randint(0, resize[1] - crop_size)
     else:
@@ -537,15 +537,18 @@ class NativeScaler:
 
     def __init__(self):
         self._scaler = torch.cuda.amp.GradScaler()
-
-    def __call__(self, loss, optimizer, clip_grad=None, clip_mode='norm', parameters=None, create_graph=False):
-        self._scaler.scale(loss).backward(create_graph=create_graph)
-        if clip_grad is not None:
-            assert parameters is not None
-            self._scaler.unscale_(optimizer)  # unscale the gradients of optimizer's assigned params in-place
-            dispatch_clip_grad(parameters, clip_grad, mode=clip_mode)
-        self._scaler.step(optimizer)
-        self._scaler.update()
+        
+    def __call__(self, optimizer, clip_grad=None, parameters=None, need_update=True):  
+        # self._scaler.scale(loss).backward(create_graph=create_graph)
+        #took out the loss.backward pass from here
+        if need_update:
+            if clip_grad is not None:
+                assert parameters is not None
+                self._scaler.unscale_(optimizer)  # unscale the gradients of optimizer's assigned params in-place
+                torch.nn.utils.clip_grad_norm_(parameters, clip_grad)
+                # dispatch_clip_grad(parameters, clip_grad, mode=clip_mode)
+            self._scaler.step(optimizer)
+            self._scaler.update()
 
     def state_dict(self):
         return self._scaler.state_dict()

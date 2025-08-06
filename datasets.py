@@ -76,22 +76,21 @@ class S2T_Dataset(Dataset.Dataset):
 
         sometimes = lambda aug: va.Sometimes(0.5, aug) # Used to apply augmentor with 50% probability
         self.seq = va.Sequential([
-            # va.RandomCrop(size=(240, 180)), # randomly crop video with a size of (240 x 180)
-            # va.RandomRotate(degrees=10), # randomly rotates the video with a degree randomly choosen from [-10, 10]  
+            va.RandomCrop(size=(240, 180)), # randomly crop video with a size of (240 x 180)
+            va.RandomRotate(degrees=10), # randomly rotates the video with a degree randomly choosen from [-10, 10]  
             sometimes(va.RandomRotate(30)),
             sometimes(va.RandomResize(0.2)),
             # va.RandomCrop(size=(256, 256)),
             sometimes(va.RandomTranslate(x=10, y=10)),
-
-            # sometimes(Brightness(min=0.1, max=1.5)),
-            # sometimes(Contrast(min=0.1, max=2.0)),
+            sometimes(Brightness(min=0.1, max=1.5)),
+            sometimes(Contrast(min=0.1, max=2.0)),
 
         ])
         self.seq_color = va.Sequential([
             sometimes(Brightness(min=0.1, max=1.5)),
             sometimes(Color(min=0.1, max=1.5)),
-            # sometimes(Contrast(min=0.1, max=2.0)),
-            # sometimes(Sharpness(min=0.1, max=2.))
+            sometimes(Contrast(min=0.1, max=2.0)),
+            sometimes(Sharpness(min=0.1, max=2.))
         ])
         # self.seq = SomeOf(self.seq_geo, self.seq_color)
 
